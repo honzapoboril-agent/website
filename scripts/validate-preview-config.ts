@@ -23,7 +23,7 @@ export const validatePreviewConfiguration = (input: unknown) => {
   const consumers = objects(queueConfig.consumers)
   for (const queue of ['portal-events', 'notification-messages']) if (!producers.some(item => item.queue === queue)) throw new Error(`preview producer missing: ${queue}`)
   if (!consumers.some(item => item.queue === 'portal-events') || !consumers.some(item => item.queue === 'notification-messages' && item.dead_letter_queue === 'notification-messages-dlq')) throw new Error('preview consumer/DLQ missing')
-  const crons = object(config.triggers, 'preview triggers are required').crons
-  if (!Array.isArray(crons) || !['47 3 * * *', '13 * * * *', '* * * * *'].every(cron => crons.includes(cron))) throw new Error('preview schedules are invalid')
+  // Wrangler submits a schedules request even for an empty cron array.
+  if (config.triggers !== undefined && 'crons' in object(config.triggers)) throw new Error('temporary preview must not configure cron schedules')
   if (config.routes || config.route || config.custom_domains) throw new Error('preview must not configure production routes')
 }

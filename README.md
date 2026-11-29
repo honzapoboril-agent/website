@@ -129,11 +129,9 @@ Image dále obsahuje:
 
 ## Náhledové verze (review apps)
 
-Ke každému pull requestu se přes [dočasný Cloudflare účet](https://developers.cloudflare.com/workers/platform/claim-deployments/) nasadí izolovaný náhled bez produkčních přístupů:
+Máš-li právo zapisovat do repozitáře, otevři v GitHub Actions [PR Preview (deploy)](https://github.com/jednadvacetorg/website/actions/workflows/pr-preview.yml), vyber větev `master` a přes **Run workflow** zadej číslo otevřeného pull requestu do `master`. Odkaz na náhled se objeví v komentáři k PR.
 
-- Náhled **nemá přístup k produkční databázi**.
-- **Vyprší za ~60 min**; po každém commitu se nasadí čerstvý.
-- První PR může vyžadovat schválení (pokud máš nový GitHub účet).
+Náhled běží na [dočasném Cloudflare účtu](https://developers.cloudflare.com/workers/platform/claim-deployments/) bez přístupu k produkční databázi. Platí přibližně hodinu. Po vypršení nebo po přidání commitu ho můžeš spustit znovu.
 
 Napsat nám můžeš i soukromě:
 
