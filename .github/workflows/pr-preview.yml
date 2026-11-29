@@ -55,7 +55,25 @@ jobs:
           set -euo pipefail
           raw_log="$(mktemp)"
           trap 'rm -f "$raw_log"' EXIT
-          npx wrangler deploy --temporary --keep-vars --config .output/server/wrangler.json >"$raw_log" 2>&1
+          npx wrangler deploy --temporary --keep-vars --config .output/server/wrangler.json >"$raw_log" 2>&1 || {
+            status=$?
+            # Wrangler output can contain claim credentials. Print only known stages and numeric API codes.
+            node --input-type=module - "$raw_log" <<'JS'
+          import { readFileSync } from 'node:fs'
+          import { stripVTControlCharacters } from 'node:util'
+
+          const log = stripVTControlCharacters(readFileSync(process.argv[2], 'utf8'))
+          if (log.includes('Building list of assets...')) console.log('Wrangler started building the asset list.')
+          if (log.includes('Starting asset upload...')) console.log('Wrangler started asset upload.')
+          if (/A request to the Cloudflare API \([^)\r\n]+\/assets-upload-session\) failed\./.test(log)) {
+            console.log('Cloudflare API failed to create an asset upload session.')
+          }
+          const codes = [...new Set([...log.matchAll(/\[code: (\d{1,9})\]/g)].map(match => match[1]))]
+          if (codes.length) console.log(`Cloudflare API error codes: ${codes.join(', ')}`)
+          JS
+            echo "::error::Wrangler temporary deployment failed (exit $status)."
+            exit "$status"
+          }
           preview_url="$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev[^[:space:]]*' "$raw_log" | head -n1 || true)"
           if [ -z "$preview_url" ]; then
             echo '::error::Temporary deployment did not provide a public Worker URL.'
