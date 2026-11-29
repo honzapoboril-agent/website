@@ -228,23 +228,17 @@ export default defineNuxtConfig({
       tasks: true,
     },
     // Scheduled runs refresh generated maps and Portal event snapshots.
-    scheduledTasks: isWorkerPreview
+    scheduledTasks: isAnyPreview
       ? {}
-      : isPreviewDeploy
-        ? {
-            [portalEventsCron]: 'portal-events',
+      : {
+          [communityMapsCron]: 'community-maps',
+          [portalEventsCron]: 'portal-events',
+          // Automatic notification jobs require the Worker binding context.
+          ...(isDevelopment ? {} : {
             [notificationMessagesCron]: 'notification-messages',
             [notificationPublicationCron]: 'notification-publication',
-          }
-        : {
-            [communityMapsCron]: 'community-maps',
-            [portalEventsCron]: 'portal-events',
-            // Automatic notification jobs require the Worker binding context.
-            ...(isDevelopment ? {} : {
-              [notificationMessagesCron]: 'notification-messages',
-              [notificationPublicationCron]: 'notification-publication',
-            }),
-          },
+          }),
+        },
     devStorage: {
       miners: {
         driver: 'fs',
@@ -433,9 +427,7 @@ export default defineNuxtConfig({
               ],
             },
         triggers: isPreviewDeploy
-          ? {
-              crons: [portalEventsCron, notificationMessagesCron, notificationPublicationCron],
-            }
+          ? undefined
           : {
               crons: [communityMapsCron, portalEventsCron, ...(isDevelopment ? [] : [notificationMessagesCron, notificationPublicationCron])],
             },

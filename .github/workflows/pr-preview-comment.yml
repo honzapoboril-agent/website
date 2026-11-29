@@ -23,10 +23,6 @@ on:
         description: "Commit SHA (optional)"
         required: false
         type: string
-      run_url:
-        description: "Deploy run URL (optional)"
-        required: false
-        type: string
 
 permissions:
   pull-requests: write
@@ -36,7 +32,14 @@ jobs:
   comment:
     name: Post preview URL
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') }}
+    if: >-
+      ${{
+        (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+        (github.event.workflow_run.event == 'workflow_dispatch' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_repository.id == github.event.repository.id &&
+         github.event.workflow_run.head_branch == github.event.repository.default_branch)
+      }}
     steps:
       - name: Download preview metadata
         if: ${{ github.event_name == 'workflow_run' }}
@@ -51,10 +54,10 @@ jobs:
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
+          DEPLOY_RUN_TITLE: ${{ github.event.workflow_run.display_title }}
           INPUT_PR_NUMBER: ${{ github.event.inputs.pr_number }}
           INPUT_PREVIEW_URL: ${{ github.event.inputs.preview_url }}
           INPUT_HEAD_SHA: ${{ github.event.inputs.head_sha }}
-          INPUT_RUN_URL: ${{ github.event.inputs.run_url }}
         run: |
           set -euo pipefail
 
@@ -62,36 +65,33 @@ jobs:
             pr_number="$(printf '%s' "$INPUT_PR_NUMBER" | tr -d '[:space:]')"
             preview_url="$(printf '%s' "$INPUT_PREVIEW_URL" | tr -d '[:space:]')"
             head_sha="$(printf '%s' "$INPUT_HEAD_SHA" | tr -d '[:space:]')"
-            run_url="$(printf '%s' "$INPUT_RUN_URL" | tr -d '[:space:]')"
           else
-            pr_number="$(cat preview-meta/pr_number.txt | tr -d '[:space:]')"
-            preview_url="$(cat preview-meta/preview_url.txt | tr -d '[:space:]')"
-            head_sha="$(cat preview-meta/pr_head_sha.txt | tr -d '[:space:]')"
-            run_url="$(cat preview-meta/run_url.txt 2>/dev/null | tr -d '[:space:]' || true)"
+            # The dispatch input comes from the trusted workflow run, not from its artifact.
+            if [[ ! "$DEPLOY_RUN_TITLE" =~ ^Temporary\ PR\ preview\ \#([1-9][0-9]*)$ ]]; then
+              echo "::error::The deployment run has no valid PR number."
+              exit 1
+            fi
+            pr_number="${BASH_REMATCH[1]}"
+            preview_url="$(cat preview-meta/preview_url.txt)"
+            head_sha="$(cat preview-meta/pr_head_sha.txt)"
           fi
 
           # Validate untrusted inputs strictly before use.
-          if ! printf '%s' "$pr_number" | grep -qE '^[0-9]+$'; then
+          if [[ ! "$pr_number" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::Invalid PR number."
             exit 1
           fi
-          if ! printf '%s' "$preview_url" | grep -qE '^https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev(/.*)?$'; then
+          if [[ ! "$preview_url" =~ ^https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$ ]]; then
             echo "::error::Invalid preview URL."
             exit 1
           fi
-          if [ -n "$head_sha" ] && ! printf '%s' "$head_sha" | grep -qE '^[0-9a-f]{7,40}$'; then
+          if [[ ( "$EVENT_NAME" == workflow_run || -n "$head_sha" ) && ! "$head_sha" =~ ^[0-9a-f]{7,40}$ ]]; then
             echo "::error::Invalid head SHA."
             exit 1
           fi
-          # run_url is optional; drop it unless it's a github.com actions run URL.
-          if [ -n "$run_url" ] && ! printf '%s' "$run_url" | grep -qE '^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/actions/runs/[0-9]+$'; then
-            run_url=""
-          fi
-
           echo "pr_number=$pr_number" >> "$GITHUB_OUTPUT"
           echo "preview_url=$preview_url" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
-          echo "run_url=$run_url" >> "$GITHUB_OUTPUT"
 
       - name: Upsert sticky PR comment
         uses: actions/github-script@v7
@@ -99,7 +99,6 @@ jobs:
           PR_NUMBER: ${{ steps.meta.outputs.pr_number }}
           PREVIEW_URL: ${{ steps.meta.outputs.preview_url }}
           HEAD_SHA: ${{ steps.meta.outputs.head_sha }}
-          RUN_URL: ${{ steps.meta.outputs.run_url }}
         with:
           script: |
             const marker = '<!-- pr-preview-comment -->';
@@ -107,24 +106,31 @@ jobs:
             const previewUrl = process.env.PREVIEW_URL;
             const headSha = process.env.HEAD_SHA || '';
             const shaShort = headSha ? headSha.slice(0, 7) : 'unknown';
-            // Link to the deploy run's "Re-run jobs"; fall back to the PR Checks tab.
-            const rerunUrl = process.env.RUN_URL
-              || `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/pull/${prNumber}/checks`;
+            if (context.eventName === 'workflow_run') {
+              const { data: pr } = await github.rest.pulls.get({
+                ...context.repo,
+                pull_number: prNumber,
+              });
+              if (pr.state !== 'open' || pr.head.sha !== headSha) {
+                core.info('The pull request is closed or no longer points to the deployed commit.');
+                return;
+              }
+            }
 
             const body = [
               marker,
-              `🔍 **Náhled:** ${previewUrl} · \`${shaShort}\``,
+              `🔍 **Dočasný náhled:** ${previewUrl} · \`${shaShort}\``,
               '',
-              `<sub>⏳ Toto je dočasné izolované prostředí které vyprší za ~60 min. Pokud už odkaz vypršel, tak můžeš poslat další commit. Můžeš si také vytvorit trvalý náhled, viz. [README](https://github.com/jednadvacetorg/website#náhledové-verze-review-apps).</sub>`,
+              `<sub>⏳ Náhled platí přibližně hodinu. Pokud vyprší, může ho správce repozitáře znovu spustit v [GitHub Actions](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/workflows/pr-preview.yml).</sub>`,
             ].join('\n');
 
-            const { data: comments } = await github.rest.issues.listComments({
+            const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: prNumber,
               per_page: 100,
             });
-            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            const existing = comments.find((c) => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker));
 
             if (existing) {
               await github.rest.issues.updateComment({
