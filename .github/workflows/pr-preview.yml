@@ -68,6 +68,12 @@ jobs:
           if (/A request to the Cloudflare API \([^)\r\n]+\/assets-upload-session\) failed\./.test(log)) {
             console.log('Cloudflare API failed to create an asset upload session.')
           }
+          if (/A request to the Cloudflare API \([^)\r\n]+\/schedules\) failed\./.test(log)) {
+            console.log('Cloudflare API failed to register Worker cron schedules.')
+          }
+          if (log.includes('workers.api.error.too_many_crons')) {
+            console.log('Cloudflare reported workers.api.error.too_many_crons.')
+          }
           const codes = [...new Set([...log.matchAll(/\[code: (\d{1,9})\]/g)].map(match => match[1]))]
           if (codes.length) console.log(`Cloudflare API error codes: ${codes.join(', ')}`)
           JS
