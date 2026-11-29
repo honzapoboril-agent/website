@@ -313,7 +313,6 @@ export default defineNuxtConfig({
             '!/images/*',
             '!/icons/*',
             '!/img/*',
-            '!/.well-known/*',
             '!/robots.txt',
             '!/favicon.ico',
             '!/apple-touch-icon.png',
@@ -460,6 +459,9 @@ export default defineNuxtConfig({
     '/api/notifications/**': { headers: { 'cache-control': 'no-store' } },
     '/sitemap.xml': { prerender: true },
     '/cntrsclc': { proxy: { to: 'https://analytics.jednadvacet.org/collect' } }, // Mask tracker collect URL to avoid blockers.
+    '/.well-known/lnurlp/**': {
+      redirect: { to: 'https://pay.berubitcoin.cz/plugins/ln-address/346e4c98f58e42f08953b3c63f35eb05/**', statusCode: 302 },
+    },
     '/author/**': { redirect: { to: '/lide', statusCode: 302 } },
     '/blog/page/**': { redirect: { to: '/blog', statusCode: 302 } },
     '/category/**': { redirect: { to: '/blog', statusCode: 302 } },
