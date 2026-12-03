@@ -76,38 +76,50 @@ description: Body ze všech potvrzených kol se sčítají do společného žeb�
 | Pořadí | Tým | Město | Odehráno | Body |
 | --- | --- | --- | --- | --- |
 | 1 | Pokec o Svobodě | Praha | 1 | 21 |
-| 1 | Satoshiho pivo | Plzeň | 1 | 21 |
+| 1 | Satoshiho Půllitr | Plzeň | 1 | 21 |
 | 1 | Alfrédovci | Olomouc | 1 | 21 |
-| 4 | NO A CO | Praha | 1 | 20 |
-| 4 | Bratrství nápadů | Liberec | 1 | 20 |
-| 6 | MFF Fuckboyz | Praha | 1 | 19 |
-| 7 | BTC One Woman Show | Kladno | 1 | 16 |
-| 8 | Noví nováčci | Liberec | 1 | 15 |
-| 9 | MARTEES-BTC | Králův Dvůr | 1 | 7 |
+| 1 | Jdeme na nulu | Brno | 1 | 21 |
+| 1 | Hrnečci | Brno | 1 | 21 |
+| 1 | Space B | Banská Bystrica | 1 | 21 |
+| 7 | NO A CO | Praha | 1 | 20 |
+| 7 | Bratrství nápadů | Liberec | 1 | 20 |
+| 7 | Plzničkári | Banská Bystrica | 1 | 20 |
+| 10 | MFF Fuckboyz | Praha | 1 | 19 |
+| 11 | Kurucovci | Brno | 1 | 17 |
+| 12 | BTC One Woman Show | Kladno | 1 | 16 |
+| 13 | Noví nováčci | Liberec | 1 | 15 |
+| 14 | MARTEES-BTC | Králův Dvůr | 1 | 7 |
+| 14 | Andrea | Levice | 1 | 7 |
 
 ### Pokročilí
 
 | Pořadí | Tým | Město | Odehráno | Body |
 | --- | --- | --- | --- | --- |
 | 1 | Eddiesons | Liberec | 1 | 21 |
-| 2 | TBD | Praha | 1 | 19 |
-| 3 | BEZE JMÉNA | Praha | 1 | 18 |
-| 3 | Hradubice | Hradec Králové | 1 | 18 |
-| 5 | Highlenders | Jihlava | 1 | 17 |
-| 5 | We Are All Satoshi | Teplice | 1 | 17 |
-| 7 | Twentyone.world | Praha | 1 | 16 |
-| 7 | Výborní Štosáci | České Budějovice | 1 | 16 |
-| 9 | BTC…DNO | Kladno | 1 | 15 |
-| 9 | Olomoučtí tipaři | Olomouc | 1 | 15 |
-| 11 | NOBRAINERS | Liberec | 1 | 14 |
-| 11 | BTCG + KNK | České Budějovice | 1 | 14 |
-| 13 | Krakonoš | Trutnov | 1 | 13 |
-| 14 | Kotíci | Šumperk | 1 | 11 |
-| 14 | North Stars | Liberec | 1 | 11 |
-| 14 | Mezinárodní | České Budějovice | 1 | 11 |
-| 17 | Třeboňáci | České Budějovice | 1 | 8 |
-| 18 | Šumperští CRYPTOJEZEVCI | Šumperk | 1 | 7 |
-| 19 | Těžaři | Teplice | 1 | 1 |
+| 2 | Šohaji | Kyjov | 1 | 20 |
+| 3 | TBD | Praha | 1 | 19 |
+| 3 | Polovodiče | Brno | 1 | 19 |
+| 5 | BEZE JMÉNA | Praha | 1 | 18 |
+| 5 | Hradubice | Hradec Králové | 1 | 18 |
+| 7 | Highlenders | Jihlava | 1 | 17 |
+| 7 | We Are All Satoshi | Teplice | 1 | 17 |
+| 7 | Vlci ze Zwittau | Svitavy | 1 | 17 |
+| 10 | Twentyone.world | Praha | 1 | 16 |
+| 10 | Výborní Štosáci | České Budějovice | 1 | 16 |
+| 12 | BTC…DNO | Kladno | 1 | 15 |
+| 12 | Olomoučtí tipaři | Olomouc | 1 | 15 |
+| 12 | Lions | Levice | 1 | 15 |
+| 15 | NOBRAINERS | Liberec | 1 | 14 |
+| 15 | BTCG + KNK | České Budějovice | 1 | 14 |
+| 15 | Disposable | Brno | 1 | 14 |
+| 15 | Kmásek Team | Brno | 1 | 14 |
+| 19 | Krakonoš | Trutnov | 1 | 13 |
+| 20 | Kotíci | Šumperk | 1 | 11 |
+| 20 | North Stars | Liberec | 1 | 11 |
+| 20 | Mezinárodní | České Budějovice | 1 | 11 |
+| 23 | Třeboňáci | České Budějovice | 1 | 8 |
+| 24 | Šumperští CRYPTOJEZEVCI | Šumperk | 1 | 7 |
+| 25 | Těžaři | Teplice | 1 | 1 |
 
 Výsledky průběžně aktualizujeme po odehrání ligového kola v daných městech.
 ::
