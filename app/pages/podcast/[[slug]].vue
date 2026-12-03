@@ -15,7 +15,7 @@ const { data: episodes } = await useAsyncData('podcast-list', () => {
 })
 
 useHead({
-  link: [{ rel: 'alternate', type: 'application/rss+xml', title: 'Jednadvacet podcast', href: '/podcast.xml' }],
+  link: [{ rel: 'alternate', type: 'application/rss+xml', title: 'Jednadvacet podcast', href: `${useRuntimeConfig().public.staticPreviewApi}/podcast.xml` }],
 })
 </script>
 

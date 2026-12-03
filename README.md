@@ -129,6 +129,10 @@ Image dále obsahuje:
 
 ## Náhledové verze (review apps)
 
+Po úspěšném buildu pull requestu do `master` najdeš v komentáři odkaz na automatický statický náhled obsahu i změn ve frontendu. Náhled nemá vlastní backend a běží v něm kód z PR; skutečné kontaktní údaje do něj nezadávej. Aktivace a správa odběrů v něm zobrazí jen upozornění.
+
+### Dočasný náhled s backendem
+
 Máš-li právo zapisovat do repozitáře, otevři v GitHub Actions [PR Preview (deploy)](https://github.com/jednadvacetorg/website/actions/workflows/pr-preview.yml), vyber větev `master` a přes **Run workflow** zadej číslo otevřeného pull requestu do `master`. Odkaz na náhled se objeví v komentáři k PR.
 
 Náhled běží na [dočasném Cloudflare účtu](https://developers.cloudflare.com/workers/platform/claim-deployments/) bez přístupu k produkční databázi. Platí přibližně hodinu. Po vypršení nebo po přidání commitu ho můžeš spustit znovu.

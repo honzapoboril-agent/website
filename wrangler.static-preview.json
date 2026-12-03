@@ -1,0 +1,11 @@
+{
+  "name": "jednadvacet-static-preview",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": ".output/public",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

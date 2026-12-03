@@ -1,7 +1,7 @@
 import { globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { defineNuxtModule, extendRouteRules } from '@nuxt/kit'
+import { addPrerenderRoutes, defineNuxtModule, extendRouteRules } from '@nuxt/kit'
 import { z } from '@nuxt/content'
 import { parse } from 'yaml'
 import { deriveContentPath, routedContentSources } from './data/contentRouteSources'
@@ -10,6 +10,7 @@ import { isPublishedBlogFile } from './utils/blogPublication'
 const redirectSchema = z.object({
   path: z.string().optional(),
   redirect_from: z.array(z.string()).optional(),
+  hidden: z.unknown().optional(),
 })
 
 export default defineNuxtModule({
@@ -27,6 +28,7 @@ export default defineNuxtModule({
     // When changing this, verify redirects with "0 parsed" in the build log AND
     // verify that blog HTML still exists in .output/public. See README.md,
     // "Přesměrování starých adres", for the rationale and verification checklist.
+    const staticPreviewRoutes: string[] = []
     for (const [collection, source] of Object.entries(routedContentSources)) {
       const directory = join(nuxt.options.rootDir, 'content', source.directory)
       for (const file of globSync('**/*.{md,mdc}', { cwd: directory })) {
@@ -38,10 +40,14 @@ export default defineNuxtModule({
         if (!frontmatter) continue
         const content = redirectSchema.parse(parse(frontmatter[1]!))
         const path = content.path ?? deriveContentPath(file, source.prefix)
+        if (nuxt.options.runtimeConfig.public.staticPreviewApi && !(collection === 'communities' && content.hidden === true)) {
+          staticPreviewRoutes.push(path)
+        }
         for (const from of content.redirect_from ?? []) {
           extendRouteRules(from, { redirect: { to: path, statusCode: 301 } })
         }
       }
     }
+    if (staticPreviewRoutes.length) addPrerenderRoutes(staticPreviewRoutes)
   },
 })

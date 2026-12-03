@@ -3,11 +3,14 @@ import { parsePlaybackTime } from '../utils/playbackTime.ts'
 
 export default defineNuxtPlugin((nuxtApp) => {
   const router = useRouter()
-  Counterscale.init({
-    siteId: window.location.hostname,
-    reporterUrl: '/cntrsclc', // Proxy to https://analytics.jednadvacet.org/collect, so ad-blockers will not block it
-    autoTrackPageviews: false,
-  })
+  let active = !useRuntimeConfig().public.staticPreviewApi
+  if (active) {
+    Counterscale.init({
+      siteId: window.location.hostname,
+      reporterUrl: '/cntrsclc', // Proxy to https://analytics.jednadvacet.org/collect, so ad-blockers will not block it
+      autoTrackPageviews: false,
+    })
+  }
 
   const isPrivate = (value: string) => {
     let path: string
@@ -15,7 +18,6 @@ export default defineNuxtPlugin((nuxtApp) => {
     try { path = decodeURIComponent(path) } catch { /* Keep malformed paths opaque. */ }
     return /^\/notifications\/manage(?:\/|$)/i.test(path)
   }
-  let active = true
   const track = (path: string) => {
     if (!active || isPrivate(path)) return
     // Explicit same-origin URLs bypass unsafe/stale canonical metadata. Preserve

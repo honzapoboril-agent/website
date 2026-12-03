@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { podcast } from '#shared/data/social'
 
+const rssUrl = `${useRuntimeConfig().public.staticPreviewApi}${podcast.platforms.rss.to}`
 const copied = shallowRef(false)
 const rssTooltipOpen = shallowRef(false)
 
@@ -15,7 +16,7 @@ async function copyRssLink(event: MouseEvent) {
   event.preventDefault()
   const link = event.currentTarget as HTMLElement
   link.focus()
-  const url = new URL(podcast.platforms.rss.to, window.location.href).href
+  const url = new URL(rssUrl, window.location.href).href
   try {
     await navigator.clipboard.writeText(url)
     if (document.activeElement === link) copied.value = true
@@ -45,7 +46,7 @@ async function copyRssLink(event: MouseEvent) {
         <span :tabindex="platform.to ? undefined : 0">
           <UButton
             :icon="'icon' in platform ? platform.icon : undefined"
-            :to="platform.to"
+            :to="key === 'rss' ? rssUrl : platform.to"
             external
             :target="platform.to?.startsWith('https://') ? '_blank' : undefined"
             :disabled="!platform.to"

@@ -1,0 +1,247 @@
+name: PR Preview (static publish)
+
+on:
+  workflow_run:
+    workflows: [PR Preview (static build)]
+    types: [completed]
+  pull_request_target:
+    types: [closed, edited]
+
+permissions: {}
+
+jobs:
+  resolve:
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.path == '.github/workflows/pr-static-preview.yml' &&
+       contains(fromJSON('["success","failure","timed_out"]'), github.event.workflow_run.conclusion)) ||
+      (github.event_name == 'pull_request_target' &&
+       ((github.event.action == 'closed' && github.base_ref == 'master') ||
+        github.event.changes.base.ref.from == 'master')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+    steps:
+      - name: Identify the PR using GitHub metadata
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request_target' ]]; then
+            number="$(jq -er '.pull_request.number' "$GITHUB_EVENT_PATH")"
+          else
+            # workflow_run.pull_requests may be empty for fork PRs.
+            head="$(jq -er '.workflow_run | .head_repository.owner.login + ":" + .head_branch' "$GITHUB_EVENT_PATH")"
+            candidates="$(gh api --paginate --slurp --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+              -f state=open -f base=master -f head="$head" -F per_page=100)"
+            number="$(jq -r --slurpfile event "$GITHUB_EVENT_PATH" '
+              $event[0].workflow_run as $run
+              | [ .[][] | select(.head.repo.id == $run.head_repository.id and .head.sha == $run.head_sha
+                and .head.ref == $run.head_branch) | .number ]
+              | if length == 1 then .[0] else empty end
+            ' <<<"$candidates")"
+          fi
+          if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
+            printf 'number=%s\n' "$number" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: resolve
+    if: needs.resolve.outputs.number != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: static-preview-${{ needs.resolve.outputs.number }}
+      cancel-in-progress: false
+    environment: static-pr-preview
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    env:
+      PR_NUMBER: ${{ needs.resolve.outputs.number }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      BUILD_RUN_ID: ${{ github.event.workflow_run.id }}
+      BUILD_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+    steps:
+      - name: Check current PR state
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request_target' ]]; then
+            if jq -e '.state == "closed" or .base.ref != "master"' <<<"$pr" >/dev/null; then
+              echo 'remove=true' >> "$GITHUB_OUTPUT"
+            fi
+          elif jq -e --arg head "$HEAD_SHA" '.state == "open" and .head.sha == $head and .base.ref == "master"' \
+            <<<"$pr" >/dev/null; then
+            if [[ "$BUILD_CONCLUSION" == 'success' ]]; then
+              echo 'publish=true' >> "$GITHUB_OUTPUT"
+            else
+              echo 'build_failed=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Checkout trusted deployment configuration
+        if: steps.pr.outputs.publish == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.pr.outputs.publish == 'true'
+        with:
+          node-version: 24
+
+      - name: Install trusted Wrangler
+        if: steps.pr.outputs.publish == 'true'
+        run: npm ci --ignore-scripts
+
+      - name: Download and validate static assets
+        if: steps.pr.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          artifacts="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/artifacts" \
+            -f name=static-pr-preview)"
+          artifact="$(jq -er '
+            .artifacts | map(select(.expired == false)) | select(length == 1)
+            | .[0] | select(.size_in_bytes <= 536870912) | .id
+          ' <<<"$artifacts")"
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$archive"
+          python3 - "$archive" <<'PY'
+          import shutil
+          import stat
+          import sys
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+
+          root = Path(".output/public")
+          root.mkdir(parents=True)
+          reserved = {"_headers", "_redirects", "_worker.js", "_routes.json", "notification-sw.js"}
+          with ZipFile(sys.argv[1]) as archive:
+              entries = archive.infolist()
+              if len(entries) > 20000 or sum(item.file_size for item in entries) > 512 * 1024**2:
+                  raise SystemExit("Static preview exceeds the publishing limits.")
+              for item in entries:
+                  name = item.orig_filename
+                  parts = name.rstrip("/").split("/")
+                  mode = stat.S_IFMT(item.external_attr >> 16)
+                  if (any(not part or part.startswith(".") for part in parts)
+                          or "\\" in name or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                          or mode not in (0, stat.S_IFREG, stat.S_IFDIR)
+                          or item.file_size > 25 * 1024**2):
+                      raise SystemExit("Unexpected entry in the static preview artifact.")
+                  if any(part in reserved for part in parts) or item.is_dir():
+                      continue
+                  destination = root / PurePosixPath(*parts)
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  with archive.open(item) as source, destination.open("xb") as target:
+                      shutil.copyfileobj(source, target)
+          PY
+          test -f .output/public/index.html
+          test -f .output/public/__nuxt_content/pages/sql_dump.txt
+          cat > .output/public/_headers <<'EOF'
+          /*
+            X-Robots-Tag: noindex, nofollow
+            X-Content-Type-Options: nosniff
+            Content-Security-Policy: form-action 'none'; frame-ancestors 'none'
+          EOF
+
+      - name: Deploy frontend to the dedicated preview account
+        if: steps.pr.outputs.publish == 'true'
+        id: deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.STATIC_PREVIEW_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STATIC_PREVIEW_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          if ! jq -e --arg head "$HEAD_SHA" '.state == "open" and .head.sha == $head and .base.ref == "master"' \
+            <<<"$pr" >/dev/null; then
+            exit 0
+          fi
+          : "${CLOUDFLARE_ACCOUNT_ID:?Configure the dedicated static preview account}"
+          : "${CLOUDFLARE_API_TOKEN:?Configure the static preview deployment token}"
+          worker="jednadvacet-static-pr-$PR_NUMBER"
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          if ! npx --no-install wrangler deploy --no-autoconfig --config wrangler.static-preview.json --name "$worker" >"$log" 2>&1; then
+            echo '::error::Wrangler could not deploy the static preview.'
+            exit 1
+          fi
+          url="$(sed -nE "s|^[[:space:]]+(https://$worker\.[a-z0-9-]+\.workers\.dev)[[:space:]]*$|\1|p" "$log" | sed -n '1p')"
+          : "${url:?Wrangler did not return the static preview URL}"
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+
+      - name: Remove the Worker for a closed or retargeted PR
+        if: steps.pr.outputs.remove == 'true'
+        id: cleanup
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.STATIC_PREVIEW_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STATIC_PREVIEW_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_ACCOUNT_ID:?Configure the dedicated static preview account}"
+          : "${CLOUDFLARE_API_TOKEN:?Configure the static preview deployment token}"
+          response="$(mktemp)"
+          trap 'rm -f "$response"' EXIT
+          status="$(curl --silent --show-error --output "$response" --write-out '%{http_code}' \
+            --request DELETE --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/jednadvacet-static-pr-$PR_NUMBER")"
+          if [[ "$status" != 404 ]]; then
+            jq -e '.success == true' "$response" >/dev/null
+          fi
+
+      - name: Update the PR preview comment
+        if: >-
+          !cancelled() && (steps.pr.outputs.publish == 'true' ||
+          steps.pr.outputs.build_failed == 'true' || steps.cleanup.outcome == 'success')
+        uses: actions/github-script@v7
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+          REMOVE: ${{ steps.cleanup.outcome == 'success' }}
+        with:
+          script: |
+            const issue_number = Number(process.env.PR_NUMBER)
+            const params = { ...context.repo, issue_number }
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: issue_number })
+            const active = pr.state === 'open' && pr.base.ref === 'master'
+            const removed = process.env.REMOVE === 'true'
+            if (removed ? active : !active || pr.head.sha !== process.env.HEAD_SHA) return
+
+            const marker = '<!-- static-pr-preview -->'
+            const comments = await github.paginate(github.rest.issues.listComments, params)
+            const existing = comments.find(comment => comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker))
+            if (removed && !existing) return
+
+            const url = process.env.PREVIEW_URL
+            const sha = pr.head.sha.slice(0, 7)
+            const repo = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}`
+            const docs = `${repo}/blob/master/README.md#náhledové-verze-review-apps`
+            const buildFailed = process.env.BUILD_CONCLUSION !== 'success'
+            const run = `${repo}/actions/runs/${buildFailed ? process.env.BUILD_RUN_ID : context.runId}`
+            const failure = buildFailed ? 'statický build selhal' : 'publikace náhledu selhala'
+            const status = removed
+              ? 'Statický náhled byl odstraněn.'
+              : url
+                ? `**Statický náhled:** ${url} · \`${sha}\`\n\nNáhled nemá vlastní backend a spouští kód z PR. Nezadávej do něj skutečné kontaktní údaje. Správce může spustit hodinový náhled s backendem – viz [README](${docs}).`
+                : `Pro commit \`${sha}\` [${failure}](${run}). Dříve zveřejněný náhled může stále ukazovat starší verzi.`
+            const body = `${marker}\n${status}`
+            if (existing) {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body })
+            } else {
+              await github.rest.issues.createComment({ ...params, body })
+            }

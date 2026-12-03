@@ -20,14 +20,15 @@ const notificationCommunities = [...globSync('**/*.{md,mdc}', { cwd: communityDi
   })
 
 const isPreviewDeploy = Boolean(process.env.PREVIEW_DEPLOY)
+const isStaticPreview = process.env.STATIC_PREVIEW === '1'
 // Workers Builds uses master for production; local preview builds can opt in explicitly.
 // Keep the temporary-account PREVIEW_DEPLOY profile independent of Worker Previews.
-const isWorkerPreview = !isPreviewDeploy && (
+const isWorkerPreview = !isPreviewDeploy && !isStaticPreview && (
   process.env.WORKER_PREVIEW === '1' || Boolean(
     process.env.WORKERS_CI === '1' && process.env.WORKERS_CI_BRANCH && process.env.WORKERS_CI_BRANCH !== 'master',
   )
 )
-const isAnyPreview = isPreviewDeploy || isWorkerPreview
+const isAnyPreview = isPreviewDeploy || isWorkerPreview || isStaticPreview
 const isDevelopment = process.env.NODE_ENV === 'development'
 const communityMapsCron = '17 3 * * *'
 const communityMapsQueue = 'community-maps'
@@ -65,6 +66,13 @@ const cloudflareObservability = {
 
 export default defineNuxtConfig({
   buildDir: process.env.NUXT_BUILD_DIR || undefined,
+
+  hooks: {
+    'nitro:init'(nitro) {
+      // NuxtHub enables the server deploy config during setup. Static previews use their own assets-only config.
+      if (isStaticPreview && nitro.options.cloudflare) nitro.options.cloudflare.deployConfig = false
+    },
+  },
 
   compatibilityDate: "2026-03-01",
 
@@ -168,6 +176,7 @@ export default defineNuxtConfig({
     notificationVapidPrivateKey: '',
     notificationVapidSubject: 'https://jednadvacet.org',
     public: {
+      staticPreviewApi: isStaticPreview ? 'https://jednadvacet.org' : '',
       // This is the only notification-abuse value intentionally exposed to browsers.
       notificationTurnstileSiteKey: '',
       notificationVapidPublicKey: '',
@@ -447,6 +456,7 @@ export default defineNuxtConfig({
   routeRules: {
     // A queued public analytics request must not disclose a later management URL.
     '/**': { headers: { 'referrer-policy': 'strict-origin' } },
+    '/api/miners': { headers: { 'access-control-allow-origin': '*' } },
     '/notifications/manage/**': { headers: { 'cache-control': 'no-store' } },
     '/api/notifications/**': { headers: { 'cache-control': 'no-store' } },
     '/sitemap.xml': { prerender: true },

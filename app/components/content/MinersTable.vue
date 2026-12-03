@@ -1,24 +1,38 @@
 <script setup lang="ts">
 import type { Miner } from '#shared/types/miners'
 
-const { data, status, refresh } = await useFetch<Miner[]>('/api/miners')
+const { staticPreviewApi } = useRuntimeConfig().public
+const { data, status, refresh } = await useFetch<Miner[]>(`${staticPreviewApi}/api/miners`, {
+  ...(staticPreviewApi ? { credentials: 'omit' } : {}),
+})
 const showAll = ref(false)
-const miners = computed(() => data.value ?? [])
+const previewSnapshot = shallowRef<Miner[]>()
+if (staticPreviewApi) {
+  watch(data, (value) => {
+    if (value) previewSnapshot.value = value
+  }, { immediate: true })
+}
+const minerData = computed(() => data.value ?? previewSnapshot.value)
+const miners = computed(() => minerData.value ?? [])
 const visibleMiners = computed(() => showAll.value ? miners.value : miners.value.slice(0, 3))
 const hashRateFormatter = new Intl.NumberFormat('cs-CZ', { maximumFractionDigits: 2 })
 
-onMounted(() => refresh())
+if (staticPreviewApi) {
+  onNuxtReady(() => refresh())
+} else {
+  onMounted(() => refresh())
+}
 </script>
 
 <template>
   <UPageCard class="mx-auto my-8 w-fit max-w-full min-w-0" :ui="{ body: 'w-full' }">
     <div class="min-w-0" aria-live="polite">
-    <p v-if="status === 'pending' && !data" role="status" class="text-sm text-muted">
+    <p v-if="status === 'pending' && !minerData" role="status" class="text-sm text-muted">
       Načítáme aktuální výkon těžařů…
     </p>
 
     <UAlert
-      v-else-if="status === 'error' || !data"
+      v-else-if="!minerData || (status === 'error' && !staticPreviewApi)"
       role="alert"
       color="neutral"
       variant="subtle"

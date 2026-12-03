@@ -11,7 +11,7 @@ const privateB = '/notifications/manage/SYNTH_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
 type Route = { path: string, fullPath: string, hash: string }
 type AfterEach = (to: Route, from: Route, failure?: Error) => void
 
-async function fixture(initial: string, canonical: string | null = null, referrer = '') {
+async function fixture(initial: string, canonical: string | null = null, referrer = '', staticPreviewApi = '') {
   const originals = new Map<string, PropertyDescriptor | undefined>()
   const install = (key: string, value: unknown) => {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
@@ -70,6 +70,7 @@ async function fixture(initial: string, canonical: string | null = null, referre
     send() { requests.push(this.url); this.onload?.() }
   })
   install('defineNuxtPlugin', (setup: unknown) => setup)
+  install('useRuntimeConfig', () => ({ public: { staticPreviewApi } }))
   install('useRouter', () => ({
     currentRoute,
     afterEach: (callback: AfterEach) => { afterEach.add(callback); return () => afterEach.delete(callback) },
@@ -127,6 +128,17 @@ async function fixture(initial: string, canonical: string | null = null, referre
     throw error
   }
 }
+
+test('static previews never send analytics requests', async () => {
+  const client = await fixture('/kalendar', null, '', 'https://jednadvacet.org')
+  try {
+    await client.mount()
+    await client.navigate('/blog')
+    client.provided.trackSubscriptionGuide!()
+    await client.settle()
+    assert.deepEqual(client.requests, [])
+  } finally { await client.close() }
+})
 
 test('direct private entries never enter the collector, with or without an unsafe canonical', async () => {
   for (const path of [privateA, '/NOTIFICATIONS/MANAGE/SYNTH_CASE', '/%6eotifications/%6danage/SYNTH_ENCODED', '/notifications%2fmanage/SYNTH_SLASH']) {

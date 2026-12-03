@@ -1,4 +1,4 @@
-import { createError, defineEventHandler, getQuery } from 'h3'
+import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3'
 import { getPortalEvents, PortalEventsError } from '../../utils/portalEvents.ts'
 
 /**
@@ -6,6 +6,8 @@ import { getPortalEvents, PortalEventsError } from '../../utils/portalEvents.ts'
  * The handler validates the request before reading the durable community snapshots.
  */
 export default defineEventHandler(async (event) => {
+  // Static previews read this public endpoint without credentials.
+  setResponseHeader(event, 'Access-Control-Allow-Origin', '*')
   const community = getQuery(event).community
   if (typeof community !== 'string' || !/^(?:all|[a-z0-9][a-z0-9-]*)$/i.test(community)) {
     throw createError({ statusCode: 400, statusMessage: 'A valid community is required' })

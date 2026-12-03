@@ -4,14 +4,21 @@ import { eventJsonLd, projectCalendarEvents } from '~/utils/calendar'
 
 const { community } = defineProps<{ community: string }>()
 const { $counterscale } = useNuxtApp()
+const { staticPreviewApi } = useRuntimeConfig().public
 
-const endpoint = computed(() => `/api/events?community=${encodeURIComponent(community)}`)
+const endpoint = computed(() => `${staticPreviewApi}/api/events?community=${encodeURIComponent(community)}`)
 const { data, error, status, refresh } = await useFetch<PortalEvent[]>(endpoint, {
   key: endpoint,
+  ...(staticPreviewApi ? { credentials: 'omit' } : {}),
 })
 
-const events = computed(() => projectCalendarEvents(data.value ?? []))
 const isMissingPortalMeetup = computed(() => status.value === 'error' && error.value?.statusCode === 404)
+// The static page already has a production snapshot. A blocked or failed browser refresh must not erase it.
+const previewSnapshot = staticPreviewApi ? { endpoint: endpoint.value, events: data.value } : undefined
+const calendarData = computed(() => data.value ?? (
+  endpoint.value === previewSnapshot?.endpoint && !isMissingPortalMeetup.value ? previewSnapshot.events : undefined
+))
+const events = computed(() => projectCalendarEvents(calendarData.value ?? []))
 const allTagsValue = '__all_tags__'
 const pageSize = 8
 const selectedTags = ref<string[]>([allTagsValue])
@@ -54,14 +61,18 @@ watch(isSubscriptionOpen, isOpen => {
 
 const eventLinkHostname = (safeLink: string) => new URL(safeLink).hostname
 
-onMounted(() => refresh())
+if (staticPreviewApi) {
+  onNuxtReady(() => refresh())
+} else {
+  onMounted(() => refresh())
+}
 
 useHead(() => ({
-  script: data.value?.length
+  script: calendarData.value?.length
     ? [{
         key: `calendar-json-ld-${community}`,
         type: 'application/ld+json',
-        innerHTML: eventJsonLd(data.value),
+        innerHTML: eventJsonLd(calendarData.value),
       }]
     : [],
 }))
@@ -99,17 +110,17 @@ useHead(() => ({
 
     <template #body>
       <div class="min-w-0" aria-live="polite">
-      <template v-if="status === 'pending' && !data">
+      <template v-if="status === 'pending' && !calendarData">
         <p role="status" class="text-sm text-muted">Načítání událostí…</p>
       </template>
       <UAlert
-        v-else-if="status === 'error' && !isMissingPortalMeetup"
+        v-else-if="status === 'error' && !isMissingPortalMeetup && !calendarData"
         role="alert"
         color="neutral"
         variant="subtle"
         title="Kalendář se nyní nepodařilo načíst. Zkus stránku obnovit později."
       />
-      <div v-else-if="isMissingPortalMeetup || data?.length === 0" role="status" class="text-center p-10">
+      <div v-else-if="isMissingPortalMeetup || calendarData?.length === 0" role="status" class="text-center p-10">
         <h3 class="text-xl font-semibold leading-tight">Žádné naplánované události</h3>
         <p class="mt-2 text-sm text-muted">Nyní nejsou naplánované žádné budoucí události.</p>
       </div>

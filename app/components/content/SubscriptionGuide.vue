@@ -8,6 +8,15 @@ const { $counterscale } = useNuxtApp()
 const wholeCountryValue = 'all-czech-communities'
 const temporaryUnavailableMessage = 'Tato možnost je teď dočasně nedostupná. Nic jsme neaktivovali; zkus to prosím později.'
 const { public: publicConfig } = useRuntimeConfig()
+const { staticPreviewApi } = publicConfig
+type NotificationMethod = 'sms' | 'email' | 'web-push'
+const previewNotice = ref<NotificationMethod>()
+const previewNoticeMessage = 'V tomto náhledu odběr neaktivuješ ani nezměníš. Otevři kalendář na jednadvacet.org.'
+const showPreviewNotice = (method: NotificationMethod) => {
+  if (!staticPreviewApi) return false
+  previewNotice.value = method
+  return true
+}
 const readiness = ref({ email: false, sms: false, webPush: false })
 const isReadinessLoading = ref(false)
 let readinessRequest = 0
@@ -124,7 +133,7 @@ const selectedCommunities = computed(() => {
 })
 const hasSelectedScope = computed(() => selectedCommunities.value.length > 0)
 // Serialize the server origin so the first client render matches prerendered text.
-const { data: currentOrigin } = await useAsyncData('subscription-guide-origin', () => Promise.resolve(useRequestURL().origin))
+const { data: currentOrigin } = await useAsyncData('subscription-guide-origin', () => Promise.resolve(staticPreviewApi || useRequestURL().origin))
 const calendarUrl = computed(() => {
   if (!hasSelectedScope.value) return null
   const scope = selectedCommunitySlugs.value.includes(wholeCountryValue)
@@ -201,12 +210,14 @@ const setFrequency = (value: FrequencyValue, checked: boolean | 'indeterminate')
 
 const retryCommunities = () => refresh()
 
-const isMethodReady = (method: 'sms' | 'email' | 'web-push') => readiness.value?.[method === 'web-push' ? 'webPush' : method] === true
+const isMethodReady = (method: NotificationMethod) => readiness.value?.[method === 'web-push' ? 'webPush' : method] === true
+const canTryMethod = (method: NotificationMethod) => Boolean(staticPreviewApi) || isMethodReady(method)
 const vapidPublicKey = computed(() => {
   const value = (publicConfig as Record<string, unknown>).notificationVapidPublicKey
   return typeof value === 'string' && /^[A-Za-z0-9_-]{80,120}$/.test(value) ? value : null
 })
 const enableWebPush = async () => {
+  if (showPreviewNotice('web-push')) return
   if (!isMethodReady('web-push') || !hasSelectedScope.value || !vapidPublicKey.value || isWebPushActivating.value || (pushChallengeRequired.value && !pushTurnstileToken.value)) return
   const request = readinessRequest
   const revision = pushChallengeRevision.value
@@ -263,6 +274,7 @@ const enableWebPush = async () => {
   }
 }
 const openPushManagement = async () => {
+  if (showPreviewNotice('web-push')) return
   if (isPushManaging.value) return
   isPushManaging.value = true
   try {
@@ -337,6 +349,7 @@ const notificationScope = computed(() => selectedCommunitySlugs.value.includes(w
   : selectedCommunitySlugs.value)
 
 const activate = async (method: 'sms' | 'email') => {
+  if (showPreviewNotice(method)) return
   if (method === 'sms') {
     const completed = completeTelephonePrefix()
     if (completed || skipSmsSubmit.activation) {
@@ -376,6 +389,12 @@ const activate = async (method: 'sms' | 'email') => {
       activationChallengeRevision.value++
     }
   }
+}
+
+const openRecovery = (method: 'sms' | 'email') => {
+  if (showPreviewNotice(method)) return
+  recoveryMethod.value = method
+  recoveryOpen.value = true
 }
 
 const requestRecovery = async (method: 'sms' | 'email') => {
@@ -424,6 +443,7 @@ const copyCalendarUrl = async (url: string) => {
 }
 
 onMounted(() => {
+  if (staticPreviewApi) return
   currentOrigin.value = window.location.origin
   void refreshReadiness()
   void refreshBrowserManagement()
@@ -514,7 +534,7 @@ onBeforeUnmount(() => {
         <h3 class="text-xl font-semibold leading-tight">SMS</h3>
         <p>Upozornění na vybrané události dostaneš jako SMS.</p>
         <UFormField label="Telefonní číslo" name="telephone" :error="telephone && !hasTelephone && !isCzechNationalNumber(telephone) ? 'Zadej telefonní číslo v mezinárodním formátu, například +420123456789.' : undefined">
-          <UInput v-model="telephone" name="telephone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+420…" class="w-full" :disabled="isActivating || !isMethodReady('sms')" @blur="completeTelephonePrefix" />
+          <UInput v-model="telephone" name="telephone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+420…" class="w-full" :disabled="isActivating || !canTryMethod('sms')" @blur="completeTelephonePrefix" />
         </UFormField>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <UButton
@@ -522,12 +542,13 @@ onBeforeUnmount(() => {
             color="primary"
             class="min-h-11 w-full sm:w-auto"
             :loading="isActivating && activeMethod === 'sms'"
-            :disabled="!isMethodReady('sms') || !hasSelectedScope || (!hasTelephone && !isCzechNationalNumber(telephone)) || isActivating || (challengeRequired && !turnstileToken)"
+            :disabled="!canTryMethod('sms') || !hasSelectedScope || (!staticPreviewApi && !hasTelephone && !isCzechNationalNumber(telephone)) || isActivating || (challengeRequired && !turnstileToken)"
             @pointerdown="completeTelephonePrefix() && (skipSmsSubmit.activation = true)"
           >Aktivovat odběr</UButton>
-          <UButton color="neutral" variant="link" class="ms-auto min-h-11" aria-label="Spravovat SMS notifikace" :disabled="!isMethodReady('sms')" @click="recoveryMethod = 'sms'; recoveryOpen = true">Správa notifikací</UButton>
+          <UButton color="neutral" variant="link" class="ms-auto min-h-11" aria-label="Spravovat SMS notifikace" :disabled="!canTryMethod('sms')" @click="openRecovery('sms')">Správa notifikací</UButton>
         </div>
-        <UAlert v-if="!isReadinessLoading && !isMethodReady('sms')" color="neutral" :title="temporaryUnavailableMessage" role="status" />
+        <UAlert v-if="previewNotice === 'sms'" color="warning" :title="previewNoticeMessage" role="alert" />
+        <UAlert v-else-if="!isReadinessLoading && !canTryMethod('sms')" color="neutral" :title="temporaryUnavailableMessage" role="status" />
         <UAlert v-else-if="activationState.sms === 'active'" color="success" title="Odběr je aktivní. Potvrzení a odkaz pro správu ti pošleme v první zprávě." role="status" aria-live="polite" />
         <UAlert v-else-if="activationState.sms === 'updated'" color="success" title="Nastavení odběru jsme aktualizovali." role="status" aria-live="polite" />
         <UAlert v-else-if="activationState.sms === 'pending-reactivation'" color="warning" title="Tento kontakt už dříve odhlásil upozornění. Obnovení potvrď přes odkaz pro správu; do té doby ti nic neposíláme." role="status" aria-live="polite" />
@@ -541,19 +562,20 @@ onBeforeUnmount(() => {
         <h3 class="text-xl font-semibold leading-tight">E-mail</h3>
         <p>Upozornění e-mailem může obsahovat událost, kterou si přidáš do vlastního kalendáře.</p>
         <UFormField label="E-mail" name="email" :error="email && !hasEmail ? 'Zadej platný e-mail.' : undefined">
-          <UInput v-model="email" type="email" autocomplete="email" class="w-full" :disabled="isActivating || !isMethodReady('email')" />
+          <UInput v-model="email" type="email" autocomplete="email" class="w-full" :disabled="isActivating || !canTryMethod('email')" />
         </UFormField>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <UButton
             color="primary"
             class="min-h-11 w-full sm:w-auto"
             :loading="isActivating && activeMethod === 'email'"
-            :disabled="!isMethodReady('email') || !hasSelectedScope || !hasEmail || isActivating || (challengeRequired && !turnstileToken)"
+            :disabled="!canTryMethod('email') || !hasSelectedScope || (!staticPreviewApi && !hasEmail) || isActivating || (challengeRequired && !turnstileToken)"
             @click="activeMethod = 'email'; activate('email')"
           >Aktivovat odběr</UButton>
-          <UButton color="neutral" variant="link" class="ms-auto min-h-11" aria-label="Spravovat e-mailové notifikace" :disabled="!isMethodReady('email')" @click="recoveryMethod = 'email'; recoveryOpen = true">Správa notifikací</UButton>
+          <UButton color="neutral" variant="link" class="ms-auto min-h-11" aria-label="Spravovat e-mailové notifikace" :disabled="!canTryMethod('email')" @click="openRecovery('email')">Správa notifikací</UButton>
         </div>
-        <UAlert v-if="!isReadinessLoading && !isMethodReady('email')" color="neutral" :title="temporaryUnavailableMessage" role="status" />
+        <UAlert v-if="previewNotice === 'email'" color="warning" :title="previewNoticeMessage" role="alert" />
+        <UAlert v-else-if="!isReadinessLoading && !canTryMethod('email')" color="neutral" :title="temporaryUnavailableMessage" role="status" />
         <UAlert v-else-if="activationState.email === 'active'" color="success" title="Odběr je aktivní. Potvrzení a odkaz pro správu ti pošleme v první zprávě." role="status" aria-live="polite" />
         <UAlert v-else-if="activationState.email === 'updated'" color="success" title="Nastavení odběru jsme aktualizovali." role="status" aria-live="polite" />
         <UAlert v-else-if="activationState.email === 'pending-reactivation'" color="warning" title="Tento kontakt už dříve odhlásil upozornění. Obnovení potvrď přes odkaz pro správu; do té doby ti nic neposíláme." role="status" aria-live="polite" />
@@ -580,7 +602,7 @@ onBeforeUnmount(() => {
             color="primary"
             class="min-h-11 w-full sm:w-auto"
             :loading="isWebPushActivating"
-            :disabled="!isMethodReady('web-push') || !vapidPublicKey || !hasSelectedScope || isWebPushActivating || (pushChallengeRequired && !pushTurnstileToken)"
+            :disabled="!canTryMethod('web-push') || (!staticPreviewApi && !vapidPublicKey) || !hasSelectedScope || isWebPushActivating || (pushChallengeRequired && !pushTurnstileToken)"
             @click="enableWebPush"
           >Aktivovat webové notifikace</UButton>
           <UButton
@@ -593,7 +615,8 @@ onBeforeUnmount(() => {
             @click="openPushManagement"
           >Správa notifikací</UButton>
         </div>
-        <UAlert v-if="!isReadinessLoading && (!isMethodReady('web-push') || !vapidPublicKey)" color="neutral" :title="temporaryUnavailableMessage" role="status" />
+        <UAlert v-if="previewNotice === 'web-push'" color="warning" :title="previewNoticeMessage" role="alert" />
+        <UAlert v-else-if="!isReadinessLoading && !staticPreviewApi && (!isMethodReady('web-push') || !vapidPublicKey)" color="neutral" :title="temporaryUnavailableMessage" role="status" />
         <UAlert v-else-if="webPushState === 'active'" color="success" :title="`Odběr pro ${savedPushScope} jsme uložili. Za chvíli by se měla zobrazit potvrzovací notifikace.`" description="Pokud ji do minuty neuvidíš, otevři níže Notifikace nepřišla? a zkontroluj možné příčiny. Správu odběru můžeš otevřít rovnou tlačítkem Správa notifikací." role="status" />
         <UAlert v-else-if="webPushState === 'updated'" color="success" :title="`Nastavení odběru pro ${savedPushScope} jsme uložili.`" description="Další upozornění dostaneš podle zvolené frekvence. Tato změna neposílá nové potvrzení. Správa notifikací otevře nastavení přímo; pokud v tomto prohlížeči chybí přístup, nabídne obnovu odkazem v notifikaci." role="status" />
         <UAlert v-else-if="webPushState === 'pending-reactivation'" color="warning" title="Obnovení potvrď přes odkaz pro správu. Do té doby ti upozornění na akce neposíláme." role="status" />

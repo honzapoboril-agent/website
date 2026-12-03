@@ -1,0 +1,39 @@
+name: PR Preview (static build)
+
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.action != 'edited' || github.event.changes.base.ref.from != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # This job executes PR code. Do not add secrets, write access, or a cache
+      # shared with the publisher.
+      - name: Build static preview
+        env:
+          STATIC_PREVIEW: '1'
+        run: |
+          npm ci
+          npm run build:cloudflare
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-pr-preview
+          path: .output/public/
+          if-no-files-found: error
+          retention-days: 1
