@@ -4,6 +4,7 @@ import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse } from 'yaml'
 import { deriveContentPath, routedContentSources } from './shared/data/contentRouteSources'
+import { publicFileStorage } from './shared/data/publicFileStorage'
 
 // Content is deployed with the bundle. Keep notification scopes and titles in
 // that same build, rather than maintaining a second registry in environment vars.
@@ -188,7 +189,7 @@ export default defineNuxtConfig({
       // deliberately receive no R2 resource or binding.
       ? { driver: 'fs', dir: '/tmp/jednadvacet-preview-blob' }
       : process.env.NODE_ENV === 'production'
-        ? { driver: 'cloudflare-r2', binding: 'BLOB', bucketName: 'files-jednadvacet-org' }
+        ? { driver: 'cloudflare-r2', binding: 'BLOB', bucketName: publicFileStorage.bucketName }
         : { driver: 'fs', dir: '.data/blob' },
   },
 

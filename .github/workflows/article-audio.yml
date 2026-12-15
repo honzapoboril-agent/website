@@ -1,0 +1,56 @@
+name: Article audio
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+    branches: [master]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      article:
+        description: Název souboru článku v content/blog-articles/
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  article-audio:
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      (github.event.issue.pull_request && github.event.issue.state == 'open' &&
+       github.event.comment.user.type == 'User' && startsWith(github.event.comment.body, '/audio '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: article-audio-${{ github.event.pull_request.number || github.event.issue.number || inputs.article }}
+      queue: max
+    steps:
+      # Never check out the PR branch in this privileged workflow. Its Markdown
+      # is read via git object IDs by the trusted script from the default branch.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+      - run: node scripts/article-audio-pr.ts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PPQ_API_KEY: ${{ secrets.PPQ_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
