@@ -231,7 +231,7 @@ export async function generateArticleAudio(text: string) {
     const output = join(directory, 'article.m4a')
     await run('ffmpeg', [
       '-v', 'error', '-xerror', '-protocol_whitelist', 'file', '-f', 'concat', '-safe', '1', '-i', 'files.txt',
-      '-map', '0:a:0', '-c:a', 'aac', '-profile:a', 'aac_low', '-b:a', '96k', '-ac', '1', '-ar', '44100',
+      '-map', '0:a:0', '-c:a', 'aac', '-profile:a', 'aac_low', '-b:a', '40k', '-ac', '1', '-ar', '44100',
       '-movflags', '+faststart', output,
     ], { cwd: directory, timeout: 120_000 })
     const { stdout } = await run('ffprobe', [
