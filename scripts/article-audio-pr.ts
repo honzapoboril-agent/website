@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFile, readFile } from 'node:fs/promises'
-import { HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { publicFileStorage } from '../shared/data/publicFileStorage.ts'
 import { generateArticleAudio, prepareArticleAudio, setArticleAudio } from './article-audio.ts'
 import type { ArticleAudio } from './article-audio.ts'
@@ -38,6 +38,10 @@ const statePattern = /^<!-- article-audio:(\d{8}\.[a-z0-9][a-z0-9_-]*\.mdc?) ({[
 
 function hashText(text: string) {
   return createHash('sha256').update(text).digest('hex')
+}
+
+function recordingKey(file: string) {
+  return `article-audio/${file.split('.')[1]}`
 }
 
 function escapeHtml(text: string) {
@@ -87,30 +91,43 @@ function storage() {
         throw new Error('Ověření objektu v R2 selhalo.')
       }
     },
-    async upload(key: string, body: Buffer | string, contentType: string, metadata?: Record<string, string>) {
+    async upload(key: string, body: Buffer | string, contentType: string, metadata: Record<string, string>, etag?: string) {
       try {
         await client.send(new PutObjectCommand({
-          Bucket: bucket, Key: key, Body: body, ContentType: contentType, Metadata: metadata, IfNoneMatch: '*',
-          CacheControl: 'public, max-age=31536000, immutable',
+          Bucket: bucket, Key: key, Body: body, ContentType: contentType, Metadata: metadata,
+          ...(etag ? { IfMatch: etag } : { IfNoneMatch: '*' }),
+          CacheControl: 'public, no-cache',
         }), { abortSignal: AbortSignal.timeout(120_000) })
-      } catch (error) {
-        if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412) {
-          throw new Error('Uložení objektu do R2 selhalo.')
-        }
+      } catch {
+        throw new Error('Uložení objektu do R2 selhalo.')
       }
+    },
+    async read(key: string) {
+      const object = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: AbortSignal.timeout(120_000) })
+      if (!object.Body) throw new Error('Náhled nahrávky v R2 chybí.')
+      return { body: Buffer.from(await object.Body.transformToByteArray()), metadata: object.Metadata }
+    },
+    async remove(key: string) {
+      await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: AbortSignal.timeout(30_000) })
     },
   }
 }
 
-async function prepareRecording(key: string, text: string): Promise<ArticleAudio> {
+async function prepareRecording(key: string, text: string, hash: string, preview = false): Promise<ArticleAudio> {
   const r2 = storage()
   const object = `${key}.m4a`
-  let head = await r2.head(object)
-  if (!head) {
+  const head = await r2.head(object)
+  if (head?.Metadata?.hash !== hash) {
+    if (head && !preview) throw new Error('Na této adrese už je jiná nahrávka. Změnu schval v PR článku.')
     const { body, duration } = await generateArticleAudio(text)
-    await r2.upload(object, body, 'audio/mp4', { duration: String(duration) })
-    head = await r2.head(object)
+    await r2.upload(object, body, 'audio/mp4', { duration: String(duration), hash }, head?.ETag)
   }
+  return verifyRecording(r2, object, hash)
+}
+
+async function verifyRecording(r2: ReturnType<typeof storage>, object: string, hash: string): Promise<ArticleAudio> {
+  const head = await r2.head(object)
+  if (head?.Metadata?.hash !== hash) throw new Error('Nahrávka v R2 neodpovídá schválenému textu.')
   const duration = Number(head?.Metadata?.duration)
   const length = head?.ContentLength ?? 0
   if (!Number.isSafeInteger(duration) || duration <= 0 || !Number.isSafeInteger(length) || length <= 0) {
@@ -124,11 +141,28 @@ async function prepareRecording(key: string, text: string): Promise<ArticleAudio
   return { url, duration, length }
 }
 
-async function transcriptPreview(text: string, key: string) {
+async function publishRecording(key: string, preview: string, hash: string, audio: ArticleAudio) {
+  const r2 = storage()
+  const object = `${key}.m4a`
+  const head = await r2.head(object)
+  if (head?.Metadata?.hash !== hash) {
+    const { body, metadata } = await r2.read(`${preview}.m4a`)
+    if (metadata?.hash !== hash || body.length !== audio.length || Number(metadata.duration) !== audio.duration) {
+      throw new Error('Náhled v R2 neodpovídá schvalované nahrávce.')
+    }
+    await r2.upload(object, body, 'audio/mp4', metadata, head?.ETag)
+  }
+  return verifyRecording(r2, object, hash)
+}
+
+async function transcriptPreview(text: string, key: string, hash: string) {
   const preview = `<details>\n<summary>Zobrazit text k předčítání</summary>\n\n<pre>${escapeHtml(text)}</pre>\n\n</details>`
   if (Buffer.byteLength(preview) <= 58_000) return preview
   const r2 = storage()
-  await r2.upload(`${key}.txt`, text, 'text/plain; charset=utf-8')
+  const head = await r2.head(`${key}.txt`)
+  if (head?.Metadata?.hash !== hash) {
+    await r2.upload(`${key}.txt`, text, 'text/plain; charset=utf-8', { hash }, head?.ETag)
+  }
   return `<details>\n<summary>Zobrazit ukázku textu k předčítání</summary>\n\n<pre>${escapeHtml(text.slice(0, 2_000))}…</pre>\n\n[Otevři celý text](${r2.url(`${key}.txt`)})\n\n</details>`
 }
 
@@ -234,9 +268,9 @@ async function openAudioPull(github: GitHub, repo: string, base: string, file: s
   }
   if (prs.length) throw new Error('Návrh pro tuto revizi už byl zavřen. Pokud ho chceš znovu posoudit, otevři původní PR.')
 
-  const key = `article-audio/v1/backfill/${file}/${hash}`
-  const audio = await prepareRecording(key, article.text)
-  const preview = await transcriptPreview(article.text, key)
+  const key = recordingKey(file)
+  const audio = await prepareRecording(key, article.text, hash)
+  const preview = await transcriptPreview(article.text, key, hash)
   const currentBase = await github.json<{ object: { sha: string } }>(`${repoApi}/git/ref/heads/${base}`)
   if (currentBase.object.sha !== revision) throw new Error('Výchozí větev se mezitím změnila. Spusť workflow znovu.')
 
@@ -377,9 +411,10 @@ async function main() {
         await reply('Text k předčítání se změnil. Zkontroluj aktuální náhled a použij příkaz z něj.')
         continue
       }
-      const key = `article-audio/v1/pr-${number}/${file}/${hash}`
+      const key = recordingKey(file)
+      const draft = `${key}.pr-${number}`
       const state: State = previous && previous.hash === hash ? { ...previous } : { hash }
-      const preview = await transcriptPreview(current.text, key)
+      const preview = await transcriptPreview(current.text, draft, hash)
 
       const generate = `\`/audio generate ${file} ${version}\``
       const approve = `\`/audio approve ${file} ${version}\``
@@ -393,20 +428,21 @@ async function main() {
         current.audioDuration === audio.duration && current.audioLength === audio.length
 
       if (command?.[1] === 'approve') {
-        const audio = state.audio
-        if (!audio) {
+        if (!state.audio) {
           await reply('Pro tento text zatím není připravená nahrávka.')
           continue
         }
+        const latest = await getPull()
+        if (latest.state !== 'open' || latest.head.sha !== pr.head.sha) {
+          await reply('Větev PR se právě změnila. Zkontroluj náhled audioverze a zkus příkaz znovu.')
+          continue
+        }
+        const audio = state.approval ? state.audio : await publishRecording(key, draft, hash, state.audio)
+        state.audio = audio
         if (!matchesAudio(audio)) {
           if (pr.head.repo?.id !== event.repository.id) {
             state.approval = 'manual'
           } else {
-            const latest = await getPull()
-            if (latest.state !== 'open' || latest.head.sha !== pr.head.sha) {
-              await reply('Větev PR se právě změnila. Zkontroluj náhled audioverze a zkus příkaz znovu.')
-              continue
-            }
             state.approval = await github.commitAudio(repo, pr.head.ref, pr.head.sha, path, setArticleAudio(source!, audio))
             if (!state.approval) {
               await reply('Odkaz se nepodařilo zapsat. Zkontroluj, že se větev mezitím nezměnila a že do ní může GitHub Actions zapisovat, a zkus příkaz znovu.')
@@ -415,13 +451,14 @@ async function main() {
             }
           }
         }
+        await storage().remove(`${draft}.m4a`).catch(() => console.warn('Náhled v R2 se nepodařilo odstranit.'))
       }
 
       if (!state.audio && command?.[1] === 'generate') {
         state.attempt = 'running'
         await show('Právě připravuju nahrávku.', `Pokud se běh přerušil, můžeš ho zkusit znovu příkazem ${generate}.`)
         try {
-          state.audio = await prepareRecording(key, current.text)
+          state.audio = await prepareRecording(draft, current.text, hash, true)
           delete state.attempt
         } catch (error) {
           state.attempt = 'failed'
