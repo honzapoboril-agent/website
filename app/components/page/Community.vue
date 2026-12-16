@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { CommunitiesCollectionItem } from '@nuxt/content'
+import { publicFileStorage } from '#shared/data/publicFileStorage'
 
 const { community } = defineProps<{
   community: CommunitiesCollectionItem
@@ -10,7 +11,7 @@ const communityMapSlug = computed(() => community.path
   .replaceAll('/', '-'))
 const communityMapSrc = (variant: 'sm' | 'md' | 'lg') => import.meta.dev
   ? `/api/community-maps/${communityMapSlug.value}-${variant}`
-  : `https://files.jednadvacet.org/community-maps/v1/${communityMapSlug.value}-${variant}.webp`
+  : `${publicFileStorage.baseUrl}/community-maps/v1/${communityMapSlug.value}-${variant}.webp`
 </script>
 
 <template>
