@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { appendFile, readFile } from 'node:fs/promises'
 import { HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { publicFileStorage } from '../shared/data/publicFileStorage.ts'
 import { generateArticleAudio, prepareArticleAudio, setArticleAudio } from './article-audio.ts'
@@ -9,7 +9,6 @@ import type { ArticleAudio } from './article-audio.ts'
 interface PullRequest {
   state: string
   html_url: string
-  user: User
   base: { ref: string, sha: string }
   head: { ref: string, sha: string, repo: { id: number } | null }
 }
@@ -27,7 +26,6 @@ interface Comment {
 }
 
 interface State {
-  authorized: boolean
   hash?: string
   attempt?: 'running' | 'failed'
   audio?: ArticleAudio
@@ -196,7 +194,7 @@ async function contributor(github: GitHub, repoApi: string, actor: User) {
   return false
 }
 
-async function openAudioPull(github: GitHub, repo: string, base: string, file: string) {
+async function openAudioPull(github: GitHub, repo: string, base: string, file: string, approval?: string) {
   const path = `content/blog-articles/${file}`
   if (!articlePath.test(path)) throw new Error('Zadej název souboru článku, například 20261204.nazev-clanku.md.')
   const revision = git(['rev-parse', 'HEAD']).trim()
@@ -208,8 +206,25 @@ async function openAudioPull(github: GitHub, repo: string, base: string, file: s
     return
   }
 
+  const hash = hashText(article.text)
+  const version = hash.slice(0, 12)
+  if (!approval || approval !== version) {
+    const summary = process.env.GITHUB_STEP_SUMMARY
+    if (!summary) throw new Error('Chybí cesta k souhrnu běhu GitHub Actions.')
+    const preview = [
+      '## Text k předčítání',
+      `Po kontrole textu spusť workflow znovu pro \`${file}\` a do pole \`approval\` vlož \`${version}\`.`,
+      `<pre>${escapeHtml(article.text)}</pre>`,
+      '',
+    ].join('\n\n')
+    if (Buffer.byteLength(preview) > 1_000_000) throw new Error('Text je příliš dlouhý pro náhled v souhrnu běhu.')
+    await appendFile(summary, preview)
+    if (approval) throw new Error('Text se změnil nebo kód nesouhlasí. Zkontroluj aktuální náhled v souhrnu běhu.')
+    return
+  }
+
   const repoApi = `/repos/${repo}`
-  const branch = `content/article-audio/${file}-${hashText(article.text).slice(0, 12)}`
+  const branch = `content/article-audio/${file}-${version}`
   const head = encodeURIComponent(`${repo.split('/')[0]}:${branch}`)
   const prs = await github.json<PullRequest[]>(`${repoApi}/pulls?state=all&head=${head}&base=${encodeURIComponent(base)}`)
   const open = prs.find(pr => pr.state === 'open')
@@ -219,7 +234,7 @@ async function openAudioPull(github: GitHub, repo: string, base: string, file: s
   }
   if (prs.length) throw new Error('Návrh pro tuto revizi už byl zavřen. Pokud ho chceš znovu posoudit, otevři původní PR.')
 
-  const key = `article-audio/v1/backfill/${file}/${hashText(article.text)}`
+  const key = `article-audio/v1/backfill/${file}/${hash}`
   const audio = await prepareRecording(key, article.text)
   const preview = await transcriptPreview(article.text, key)
   const currentBase = await github.json<{ object: { sha: string } }>(`${repoApi}/git/ref/heads/${base}`)
@@ -263,7 +278,7 @@ async function main() {
     number?: number
     issue?: { number: number }
     comment?: Comment
-    inputs?: { article?: string }
+    inputs?: { article?: string, approval?: string }
     repository: { id: number, default_branch: string }
   }
   const github = githubClient(token)
@@ -272,7 +287,7 @@ async function main() {
     if (!article || process.env.GITHUB_REF !== `refs/heads/${event.repository.default_branch}`) {
       throw new Error('Spusť workflow z výchozí větve a zadej článek.')
     }
-    return openAudioPull(github, repo, event.repository.default_branch, article)
+    return openAudioPull(github, repo, event.repository.default_branch, article, event.inputs?.approval?.trim())
   }
   const number = event.issue?.number ?? event.number
   if (!Number.isSafeInteger(number) || !number || number < 1) throw new Error('Chybí číslo PR.')
@@ -329,9 +344,6 @@ async function main() {
     return
   }
 
-  const auto = !command && files.size > 0 && (
-    await writeAccess(github, repoApi, pr.user) || await contributor(github, repoApi, pr.user)
-  )
   let failed = false
   for (const file of command ? [command[2]!] : new Set([...files, ...comments.keys()])) {
     const path = `content/blog-articles/${file}`
@@ -345,7 +357,7 @@ async function main() {
         const originalSource = current ? readDocument(base, path) : undefined
         original = originalSource === undefined ? undefined : await prepareAt(base, originalSource)
       } catch (error) {
-        await update(file, { authorized: previous?.authorized ?? false }, `${heading}\n\nText k předčítání se nepodařilo připravit. Zkontroluj záhlaví článku a profily autorů. Podrobnosti najdeš v GitHub Actions.`)
+        await update(file, {}, `${heading}\n\nText k předčítání se nepodařilo připravit. Zkontroluj záhlaví článku a profily autorů. Podrobnosti najdeš v GitHub Actions.`)
         throw error
       }
       if (!current || current.text === original?.text) {
@@ -354,7 +366,7 @@ async function main() {
           const note = current && current.audio !== original?.audio
             ? ' Pokud odkaz `audio` zůstal z jiné verze textu, vrať původní hodnotu.'
             : ''
-          await update(file, { authorized: previous.authorized }, `${heading}\n\nČlánek už nemá změnu textu k předčítání.${note}`)
+          await update(file, {}, `${heading}\n\nČlánek už nemá změnu textu k předčítání.${note}`)
         }
         continue
       }
@@ -366,13 +378,12 @@ async function main() {
         continue
       }
       const key = `article-audio/v1/pr-${number}/${file}/${hash}`
-      const state: State = previous && previous.hash === hash ? { ...previous } : { authorized: previous?.authorized ?? false, hash }
-      state.authorized ||= auto
+      const state: State = previous && previous.hash === hash ? { ...previous } : { hash }
       const preview = await transcriptPreview(current.text, key)
 
       const generate = `\`/audio generate ${file} ${version}\``
       const approve = `\`/audio approve ${file} ${version}\``
-      const generateHelp = `Napiš do nového komentáře ${generate}. Generování může povolit contributor nebo člověk s právem zápisu. Když se potom změní čtený text tohoto článku v PR, nahrávka se vygeneruje automaticky.`
+      const generateHelp = `Pokud text sedí, schval jeho vygenerování novým komentářem ${generate}. Příkaz může použít contributor nebo člověk s právem zápisu. Po změně čteného textu schval jeho novou verzi.`
       // Use a code span wide enough to display the title literally, including backticks.
       const title = current.title.replace(/\s+/g, ' ').slice(0, 180)
       const fence = '`'.repeat(1 + Math.max(0, ...(title.match(/`+/g) ?? []).map(run => run.length)))
@@ -406,8 +417,7 @@ async function main() {
         }
       }
 
-      if (!state.audio && (command?.[1] === 'generate' || (state.authorized && !state.attempt))) {
-        state.authorized = true
+      if (!state.audio && command?.[1] === 'generate') {
         state.attempt = 'running'
         await show('Právě připravuju nahrávku.', `Pokud se běh přerušil, můžeš ho zkusit znovu příkazem ${generate}.`)
         try {

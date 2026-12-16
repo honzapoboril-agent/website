@@ -12,6 +12,10 @@ on:
         description: Název souboru článku v content/blog-articles/
         required: true
         type: string
+      approval:
+        description: Kód ze souhrnu náhledu; poprvé nech prázdné
+        required: false
+        type: string
 
 permissions:
   contents: write

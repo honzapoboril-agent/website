@@ -26,11 +26,11 @@ Většina obsahu webu je uložená jako Markdown v adresáři `content/`. Strukt
 
 #### Audioverze článků
 
-Když otevřeš pull request s novým nebo upraveným článkem a jsi v seznamu přispěvatelů nebo máš právo zápisu, bot nahrávku připraví automaticky. U ostatních PR ukáže text k předčítání a příkaz `/audio generate …`, kterým může přispěvatel povolit generování. Po vygenerování bot přidá odkaz k poslechu a příkaz `/audio approve …` pro redaktora s právem zápisu. Schválený odkaz, délku a velikost zapíše do záhlaví článku; u PR z forku ti ukáže údaje k doplnění.
+V pull requestu s novým nebo upraveným článkem bot zobrazí text k předčítání a příkaz `/audio generate …`. Pokud jsi v seznamu přispěvatelů nebo máš právo zápisu, můžeš tímto příkazem schválit text a spustit generování. Po vygenerování bot přidá odkaz k poslechu a příkaz `/audio approve …` pro redaktora s právem zápisu. Schválený odkaz, délku a velikost zapíše do záhlaví článku; u PR z forku ti ukáže údaje k doplnění.
 
-Po povolení se audio přegeneruje při změně textu k předčítání, včetně jmen a medailonků autorů. Pro každou novou nahrávku je potřeba nové schválení. Změny samotného pole `audio` ani jiných nečtených metadat nahrávku nepřegenerují.
+Po změně textu k předčítání, včetně jmen a medailonků autorů, bot ukáže nový náhled a počká na nové schválení textu. Změny samotného pole `audio` ani jiných nečtených metadat nový náhled nevyžadují.
 
-Pro článek, který už je na `master` a nemá audio, spusť v **Actions → Article audio → Run workflow** běh z větve `master` a zadej název souboru článku, třeba `20261204.jak-bezpecne-smenovat-bitcoin.md`. Bot nahraje nahrávku do R2 a otevře PR s odkazem k poslechu. Pokud je nahrávka v pořádku, schválíš ji sloučením tohoto PR.
+Pro článek, který už je na `master` a nemá audio, spusť v **Actions → Article audio → Run workflow** běh z větve `master` a zadej název souboru, třeba `20261204.jak-bezpecne-smenovat-bitcoin.md`. Zkontroluj text v souhrnu běhu a spusť workflow znovu pro stejný soubor s kódem ze souhrnu v poli `approval`. Bot pak nahraje nahrávku do R2 a otevře PR s odkazem k poslechu. Pokud je nahrávka v pořádku, schválíš ji sloučením PR.
 
 Text si můžeš prohlédnout i lokálně: `node scripts/article-audio.ts content/blog-articles/YYYYMMDD.nazev-clanku.md`. Pro vytvoření AAC-LC v `.m4a` přidej `--output clanek.m4a`; potřebuješ `ffmpeg`, `ffprobe` a `PPQ_API_KEY` v prostředí (placené volání).
 
